@@ -8,6 +8,8 @@
 #' @param template_version_number Optional - the template's version number. Also found at https://app.flourish.studio/@flourish. Use if you cannot use `chart_type`.
 #' @param chart_description Optional - a screen-reader description. A text alternative to the visual content that will only be visible to screen-readers, e.g. <U+201C>The line chart shows China consistently higher than the other countries since 1990<U+201D>. Do no replicate your title, since that will also be read by screenreaders.
 #' @param api_key Required - our API key which can be generated within your profile account. Defaults to Sys.getenv("FLOURISH_API_KEY").
+#' @param width Optional - explicit CSS width for the widget (e.g. `600`, `"600px"`, or `"100%"`). Defaults to `NULL`.
+#' @param height Optional - explicit CSS height for the widget (e.g. `400` or `"400px"`). Defaults to `NULL`.
 #' @return A Flourish chart
 #' @examples
 #' try(
@@ -27,7 +29,9 @@ flourish <- function(
   base_visualisation_id = NULL,
   template_id = NULL,
   template_version_number = NULL,
-  api_key = Sys.getenv("FLOURISH_API_KEY")
+  api_key = Sys.getenv("FLOURISH_API_KEY"),
+  width = NULL,
+  height = NULL
 ) {
   api_version <- "5.4.2"
   templates_chart_type_data <- templates_private[
@@ -175,30 +179,70 @@ flourish <- function(
     "chart-%s",
     random_string_value
   )
-  if (isTRUE(knitr::is_html_output())) {
-    iframe_src <- paste0(
-      "https://flourish-api.com/api/v1/live/template?api_key=",
-      api_key,
-      "&template=",
-      template_id,
-      "&api_version=",
-      api_version,
-      "&version=",
-      template_version
-    )
-    iframe_height <- "575px"
+  iframe_src <- paste0(
+    "https://flourish-api.com/api/v1/live/template?api_key=",
+    api_key,
+    "&template=",
+    template_id,
+    "&api_version=",
+    api_version,
+    "&version=",
+    template_version
+  )
+
+  is_html_knit <- requireNamespace("knitr", quietly = TRUE) &&
+    isTRUE(knitr::is_html_output())
+  knitr_out_width <- if (is_html_knit) knitr::opts_current$get("out.width") else NULL
+  knitr_out_height <- if (is_html_knit) knitr::opts_current$get("out.height") else NULL
+  knitr_out_height_px <- if (is_html_knit) knitr::opts_current$get("out.height.px") else NULL
+
+  has_css_opt <- function(val) {
+    !is.null(val) &&
+      length(val) > 0 &&
+      !is.na(val[[1L]]) &&
+      nzchar(as.character(val[[1L]]))
+  }
+
+  widget_width <- if (has_css_opt(width)) width[[1L]] else NULL
+  widget_height <- if (has_css_opt(height)) height[[1L]] else NULL
+
+  iframe_width <- if (!is.null(widget_width)) {
+    htmltools::validateCssUnit(widget_width)
+  } else if (has_css_opt(knitr_out_width)) {
+    htmltools::validateCssUnit(knitr_out_width[[1L]])
   } else {
-    iframe_src <- paste0(
-      "https://flourish-api.com/api/v1/live/template?api_key=",
-      api_key,
-      "&template=",
-      template_id,
-      "&api_version=",
-      api_version,
-      "&version=",
-      template_version
-    )
+    "100%"
+  }
+
+  fixed_height <- FALSE
+  if (!is.null(widget_height)) {
+    iframe_height <- htmltools::validateCssUnit(widget_height)
+    fixed_height <- TRUE
+  } else if (is_html_knit) {
+    if (has_css_opt(knitr_out_height)) {
+      iframe_height <- htmltools::validateCssUnit(knitr_out_height[[1L]])
+      fixed_height <- TRUE
+    } else if (has_css_opt(knitr_out_height_px)) {
+      iframe_height <- htmltools::validateCssUnit(knitr_out_height_px[[1L]])
+    } else {
+      iframe_height <- "575px"
+    }
+  } else {
     iframe_height <- "100%"
+  }
+
+  allow_auto_height <- is_html_knit && !fixed_height
+  style_parts <- character(0)
+  if (!identical(iframe_width, "100%")) {
+    style_parts <- c(style_parts, paste0("width: ", iframe_width, ";"))
+  }
+  if (!identical(iframe_height, "100%")) {
+    style_parts <- c(style_parts, paste0("height: ", iframe_height, ";"))
+  }
+  iframe_style <- if (length(style_parts) > 0) {
+    paste(style_parts, collapse = " ")
+  } else {
+    NULL
   }
 
   # forward options using x
@@ -223,15 +267,20 @@ flourish <- function(
     base_bindings = base_bindings,
     base_data = base_data,
     base_metadata = base_metadata,
-    base_visualisation_data_format = base_visualisation_data_format
+    base_visualisation_data_format = base_visualisation_data_format,
+    fixed_height = fixed_height,
+    allow_auto_height = allow_auto_height,
+    auto_height = FALSE
   )
 
   # create widget
-  htmlwidgets::prependContent(
+  widget <- htmlwidgets::prependContent(
     htmlwidgets::createWidget(
       name = "flourish-live",
       elementId = elementId,
       x,
+      width = widget_width,
+      height = widget_height,
       package = "flourishcharts",
       sizingPolicy = htmlwidgets::sizingPolicy(
         viewer.padding = 0,
@@ -243,8 +292,9 @@ flourish <- function(
     ),
     htmltools::tags$iframe(
       id = chartId,
-      width = "100%",
+      width = iframe_width,
       height = iframe_height,
+      style = iframe_style,
       seamless = "seamless",
       scrolling = "no",
       frameborder = "2",
@@ -253,4 +303,6 @@ flourish <- function(
       src = iframe_src
     )
   )
+
+  sync_iframe_auto_height(widget)
 }

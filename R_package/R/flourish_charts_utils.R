@@ -90,15 +90,68 @@ spelling_check_column_names <- function(strings, data) {
 # Internal functions for Flourish.
 # Ideally, not visible to end-user.
 
+#' Auto-sizing height_mode values supported by Flourish templates
+#' @noRd
+auto_height_modes <- c("auto", "aspect", "aspect_ratio", "flexible")
+
+#' Sync iframe auto-height query parameter and attribute with widget state
+#' @param widget A flourish-live htmlwidget
+#' @noRd
+sync_iframe_auto_height <- function(widget) {
+  if (isTRUE(widget$x$fixed_height) || !isTRUE(widget$x$allow_auto_height)) {
+    return(widget)
+  }
+  height_mode <- widget$x$state$height_mode
+  if (is.null(height_mode)) {
+    height_mode <- widget$x$state$chart_height_mode
+  }
+  if (is.null(height_mode)) {
+    height_mode <- widget$x$base_state$height_mode
+  }
+  if (is.null(height_mode)) {
+    height_mode <- widget$x$base_state$chart_height_mode
+  }
+  use_auto <- isTRUE(
+    length(height_mode) == 1 && height_mode %in% auto_height_modes
+  )
+  widget$x$auto_height <- use_auto
+  if (length(widget$prepend) >= 1 && inherits(widget$prepend[[1]], "shiny.tag")) {
+    src <- widget$prepend[[1]]$attribs$src
+    if (!is.null(src)) {
+      if (use_auto && !grepl("([?&])auto=1(&|$)", src)) {
+        widget$prepend[[1]]$attribs$src <- paste0(src, "&auto=1")
+      } else if (!use_auto) {
+        widget$prepend[[1]]$attribs$src <- sub(
+          "&auto=1(?=(&|$))",
+          "",
+          src,
+          perl = TRUE
+        )
+      }
+    }
+    widget$prepend[[1]]$attribs$`data-auto-height` <- if (use_auto) {
+      "true"
+    } else {
+      NULL
+    }
+  }
+  widget
+}
+
 #' Deep merge two lists
 #' @param list1 First list
 #' @param list2 Second list
 #' @noRd
 
 deep_merge <- function(list1, list2) {
-  return(utils::modifyList(list1, list2[intersect(names(list2), names(list1))]))
-  rm(list1)
-  rm(list2)
+  merged <- utils::modifyList(
+    list1,
+    list2[intersect(names(list2), names(list1))]
+  )
+  if (inherits(merged, "flourish-live")) {
+    merged <- sync_iframe_auto_height(merged)
+  }
+  merged
 }
 
 #' Default layout for a Flourish graph

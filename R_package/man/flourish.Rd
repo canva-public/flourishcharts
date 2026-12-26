@@ -10,7 +10,9 @@ flourish(
   base_visualisation_id = NULL,
   template_id = NULL,
   template_version_number = NULL,
-  api_key = Sys.getenv("FLOURISH_API_KEY")
+  api_key = Sys.getenv("FLOURISH_API_KEY"),
+  width = NULL,
+  height = NULL
 )
 }
 \arguments{
@@ -25,6 +27,10 @@ flourish(
 \item{template_version_number}{Optional - the template's version number. Also found at https://app.flourish.studio/@flourish. Use if you cannot use \code{chart_type}.}
 
 \item{api_key}{Required - our API key which can be generated within your profile account. Defaults to Sys.getenv("FLOURISH_API_KEY").}
+
+\item{width}{Optional - explicit CSS width for the widget (e.g. \code{600}, \code{"600px"}, or \code{"100\%"}). Defaults to \code{NULL}.}
+
+\item{height}{Optional - explicit CSS height for the widget (e.g. \code{400} or \code{"400px"}). Defaults to \code{NULL}.}
 }
 \value{
 A Flourish chart

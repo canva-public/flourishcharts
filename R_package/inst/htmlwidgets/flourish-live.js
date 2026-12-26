@@ -7,6 +7,45 @@ window.onerror = function (error, url, line) {
   document.body.insertAdjacentElement("afterbegin", new_elem);
 };
 
+function findEmbedIframe(container, fallbackId) {
+  if (container && container.id) {
+    var chartId = container.id.replace(/^htmlwidget-/, 'chart-');
+    var frame = document.getElementById(chartId);
+    if (frame) {
+      return frame;
+    }
+  }
+  if (container && container.previousElementSibling && container.previousElementSibling.tagName === 'IFRAME') {
+    return container.previousElementSibling;
+  }
+  return fallbackId ? document.getElementById(fallbackId) : null;
+}
+
+function isAcceptedFlourishOrigin(origin) {
+  if (origin === document.location.origin) {
+    return true;
+  }
+  return /\/\/localhost:\d+$|\/\/(?:public|app)\.flourish\.devlocal$|\/\/flourish-api\.com$|\.flourish\.(?:local(:\d+)?|net|rocks|studio)$|\.uri\.sh$|\/\/flourish-user-templates\.com$/.test(origin);
+}
+
+function isString(value) {
+  return typeof value === 'string' || value instanceof String;
+}
+
+function isPossibleHeight(n) {
+  if (typeof n === 'number') {
+    return !isNaN(n) && isFinite(n) && n >= 0;
+  }
+  if (isString(n)) {
+    return /\d/.test(n) && /^[0-9]*(\.[0-9]*)?(cm|mm|Q|in|pc|pt|px|em|ex|ch|rem|lh|vw|vh|vmin|vmax|%)?$/i.test(n);
+  }
+  return false;
+}
+
+function isValidResizeMessage(message) {
+  return isString(message.src) && isString(message.context) && isPossibleHeight(message.height);
+}
+
 HTMLWidgets.widget({
   name: 'flourish-live',
   type: 'output',
@@ -84,16 +123,65 @@ HTMLWidgets.widget({
         // https://github.com/rstudio/rstudio/issues/12620
         // https://github.com/rstudio/rstudio/pull/12706
         window.embedding = {
-          createEmbedIframe: () => {
-            return document.getElementById(x.chart_id)
+          createEmbedIframe: (embedUrl, container) => {
+            return findEmbedIframe(container, x.chart_id);
           },
-          startEventListeners: () => {
-            // No-op: resize event listeners are not needed in htmlwidgets context
+          startEventListeners: (callback, allowedMethods) => {
+            if (window._flourishResizeListenerAttached) {
+              return;
+            }
+            window._flourishResizeListenerAttached = true;
+            window.addEventListener('message', function (event) {
+              if (event.source == null || !isAcceptedFlourishOrigin(event.origin)) {
+                return;
+              }
+              var message;
+              try {
+                message = typeof event.data === 'object' ? event.data : JSON.parse(event.data);
+              } catch (e) {
+                return;
+              }
+              if (!message || message.sender !== 'Flourish' || !message.method) {
+                return;
+              }
+              if (Array.isArray(allowedMethods) && !allowedMethods.includes(message.method)) {
+                return;
+              }
+              if (message.method === 'resize' && !isValidResizeMessage(message)) {
+                return;
+              }
+              var frames = document.querySelectorAll('iframe');
+              for (var i = 0; i < frames.length; i++) {
+                if (frames[i].contentWindow === event.source || frames[i].contentWindow === event.source.parent) {
+                  if (message.method === 'resize' && frames[i].getAttribute('data-auto-height') !== 'true') {
+                    return;
+                  }
+                  callback(message, frames[i]);
+                  return;
+                }
+              }
+            });
           }
         };
-        // set the default html widget container height to 0.
+        // set the default html widget container height to 0, preserving knitr chunk height on the iframe when not auto-sizing.
         var container_div_id = opts.container.substring(1);
-        document.getElementById(container_div_id).style.height = "0px";
+        var container_div = document.getElementById(container_div_id);
+        var iframe_el = document.getElementById(x.chart_id);
+        var is_htmlwidgets_fallback =
+          container_div.style.width === '960px' &&
+          container_div.style.height === '500px';
+        if (
+          iframe_el &&
+          !x.auto_height &&
+          !x.fixed_height &&
+          !is_htmlwidgets_fallback &&
+          iframe_el.getAttribute('height') !== '100%' &&
+          container_div.style.height &&
+          container_div.style.height !== '0px'
+        ) {
+          iframe_el.style.height = container_div.style.height;
+        }
+        container_div.style.height = "0px";
         flourish_visualisation = new Fleet(opts);
         if (x.base_visualisation_id && !flourish_visualisation.template_loaded){
           flourish_visualisation.template_loaded = true
